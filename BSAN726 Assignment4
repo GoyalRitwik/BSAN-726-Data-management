@@ -1,0 +1,270 @@
+
+# BSAN 726 - Assignment 4
+# Question 3: Spark in Google Colab
+
+
+
+
+# STEP 1: Install PySpark and create a Spark session
+
+!pip install pyspark
+
+from pyspark.sql import SparkSession
+from pyspark.sql.functions import (
+    col,
+    count,
+    avg,
+    round,
+    regexp_replace
+)
+
+from google.colab import files
+
+spark = SparkSession.builder \
+    .appName("BSAN726_Assignment4") \
+    .getOrCreate()
+
+print("Spark session started successfully.")
+
+
+
+# QUESTION 3(a): EXPLORE THE KANSAS CITY 311 DATA
+
+
+
+# STEP 2: Upload the Kansas City 311 CSV file
+
+
+print("Upload the Kansas City 311 CSV file:")
+uploaded = files.upload()
+
+
+
+# Get the uploaded CSV filename
+csv_files = [name for name in uploaded.keys() if name.lower().endswith(".csv")]
+
+if not csv_files:
+    raise ValueError("Please upload the Kansas City 311 CSV file.")
+
+kc_file = next(
+    (name for name in csv_files if "311" in name.lower()),
+    csv_files[0]
+)
+
+print("Reading file:", kc_file)
+
+
+
+# STEP 3: Read the CSV file into a Spark DataFrame
+
+
+df = spark.read.csv(
+    kc_file,
+    header=True,
+    inferSchema=True
+)
+
+# Cleanse the `Days Open` column by removing commas and casting to double
+df = df.withColumn(
+    "Days Open",
+    regexp_replace(col("Days Open"), "[$,]", "").cast("double")
+)
+
+# Display the first 10 rows
+print("FIRST 10 ROWS:")
+df.show(10, truncate=False)
+
+
+
+# STEP 4: Display descriptive statistics
+
+
+print("DESCRIPTIVE STATISTICS:")
+df.describe().show()
+
+
+
+# STEP 5: Group by Issue Type and count the reports
+
+print("NUMBER OF REPORTS BY ISSUE TYPE:")
+
+issue_counts = df.groupBy("Issue Type") \
+    .count() \
+    .orderBy(col("count").desc())
+
+issue_counts.show(15, truncate=False)
+
+
+
+# STEP 6: Create a temporary SQL view
+
+
+df.createOrReplaceTempView("KC311")
+
+print("Temporary SQL view KC311 created.")
+
+
+#
+# STEP 7: Run a Spark SQL query using WHERE
+#
+
+print("RESOLVED REPORTS BY ISSUE TYPE:")
+
+resolved_reports = spark.sql("""
+    SELECT
+        `Issue Type`,
+        COUNT(*) AS Total_Reports
+    FROM KC311
+    WHERE UPPER(TRIM(`Current Status`)) = 'RESOLVED'
+    GROUP BY `Issue Type`
+    ORDER BY Total_Reports DESC
+""")
+
+resolved_reports.show(15, truncate=False)
+
+
+# QUESTION 3(b): BUSINESS QUESTION USING SPARK SQL
+
+# Business question:
+# Which types of reported issues have the highest average
+# number of days open?
+
+# STEP 8: Run Spark SQL with GROUP BY, AVG, and ORDER BY
+#
+
+print("AVERAGE DAYS OPEN BY ISSUE TYPE:")
+
+business_result = spark.sql("""
+    SELECT
+        `Issue Type`,
+        COUNT(*) AS Total_Reports,
+        ROUND(AVG(`Days Open`), 2) AS Average_Days_Open
+    FROM KC311
+    GROUP BY `Issue Type`
+    ORDER BY Average_Days_Open DESC
+""")
+
+business_result.show(15, truncate=False)
+
+
+# STEP 9: Show the total number of records
+#
+
+print("TOTAL NUMBER OF RECORDS:")
+
+print("Total rows:", df.count())
+
+
+#
+# QUESTION 3(c): SCHEMA ON READ
+#
+
+#
+# STEP 10: Upload the FortuneGlobal500 CSV file
+#
+
+print("Upload the FortuneGlobal500.csv file:")
+fortune_uploaded = files.upload()
+
+fortune_files = [
+    name for name in fortune_uploaded.keys()
+    if "fortune" in name.lower() and name.lower().endswith(".csv")
+]
+
+if not fortune_files:
+    raise ValueError(
+        "Please upload the FortuneGlobal500 CSV file."
+    )
+
+fortune_file = fortune_files[0]
+
+print("Reading file:", fortune_file)
+
+
+#
+# STEP 11: Read the file using header=True ONLY
+#
+
+FortuneCompanies = spark.read.csv(
+    fortune_file,
+    header=True
+)
+
+# Display the schema
+print("ORIGINAL FORTUNE GLOBAL 500 SCHEMA:")
+
+FortuneCompanies.printSchema()
+
+
+#
+# STEP 12: Create a temporary view
+#
+
+FortuneCompanies.createOrReplaceTempView("FortuneCompanies")
+
+
+#
+# STEP 13: Sort RevenueMil from highest to lowest
+#
+
+print("ORIGINAL TOP 5 COMPANIES:")
+
+original_top_five = spark.sql("""
+    SELECT
+        Company,
+        RevenueMil
+    FROM FortuneCompanies
+    ORDER BY RevenueMil DESC
+""")
+
+original_top_five.show(5, truncate=False)
+
+
+#
+# STEP 14: Fix the RevenueMil data type
+#
+
+# With header=True only, Spark normally reads CSV columns
+# as strings. Remove commas and dollar signs if present,
+# then convert RevenueMil into a numeric value.
+
+FortuneCompanies_Fixed = FortuneCompanies.withColumn(
+    "RevenueMil",
+    regexp_replace(
+        col("RevenueMil"),
+        "[$,]",
+        ""
+    ).cast("double")
+)
+
+# Create a new temporary view with the corrected data
+FortuneCompanies_Fixed.createOrReplaceTempView(
+    "FortuneCompanies_Fixed"
+)
+
+
+#
+# STEP 15: Display the corrected schema
+#
+print("CORRECTED FORTUNE GLOBAL 500 SCHEMA:")
+
+FortuneCompanies_Fixed.printSchema()
+
+
+#
+# STEP 16: Display the corrected top 5 companies
+#
+
+print("CORRECTED TOP 5 COMPANIES BY REVENUE:")
+
+corrected_top_five = spark.sql("""
+    SELECT
+        Company,
+        RevenueMil
+    FROM FortuneCompanies_Fixed
+    ORDER BY RevenueMil DESC
+""")
+
+corrected_top_five.show(5, truncate=False)
+
+print("Question 3 completed.")
